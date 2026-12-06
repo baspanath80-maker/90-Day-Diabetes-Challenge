@@ -1,0 +1,85 @@
+/* app-sync.js – ตัวเชื่อมแอป (GitHub Pages) กับ Apps Script
+ * ใส่ <script src="app-sync.js"></script> ก่อนสคริปต์หลักของแอป
+ * แล้วเรียก DC.register / DC.login / DC.saveLog / DC.saveDtx / DC.me / DC.leaderboard
+ */
+const DC = (() => {
+  const API_URL = 'PASTE_YOUR_EXEC_URL_HERE'; // ลิงก์ที่ลงท้าย /exec
+  const KEY = 'dc_session', QKEY = 'dc_queue';
+  const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+  const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+  async function call(action, payload = {}) {
+    // text/plain ไม่ทำให้เกิด CORS preflight (Apps Script ไม่รองรับ preflight)
+    const r = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    return j.data;
+  }
+  const session = () => read(KEY, null);
+  const authed = () => { const s = session(); if (!s) throw new Error('ยังไม่ได้เข้าสู่ระบบ'); return s; };
+
+  async function register(name, pin) {
+    const d = await call('register', { name, pin });
+    write(KEY, { id: d.id, pin });
+    return d;
+  }
+  async function login(id, pin) {
+    const d = await call('login', { id, pin });
+    write(KEY, { id, pin });
+    return d;
+  }
+  const logout = () => localStorage.removeItem(KEY);
+  const me = () => call('me', authed());
+  const leaderboard = () => call('leaderboard', authed());
+
+  // บันทึกรายวัน: ถ้าออฟไลน์จะเก็บเข้าคิวแล้วส่งซ้ำอัตโนมัติ
+  async function saveLog(date, score, details) {
+    const item = { action: 'saveLog', date, score, details };
+    try { return await call('saveLog', { ...authed(), date, score, details }); }
+    catch (e) {
+      if (!navigator.onLine || e instanceof TypeError) {
+        const q = read(QKEY, []).filter(x => x.date !== date);
+        write(QKEY, [...q, item]);
+        return null;
+      }
+      throw e;
+    }
+  }
+  async function flush() {
+    const q = read(QKEY, []);
+    if (!q.length || !session()) return;
+    const rest = [];
+    for (const it of q) {
+      try { await call(it.action, { ...authed(), date: it.date, score: it.score, details: it.details }); }
+      catch (e) { rest.push(it); }
+    }
+    write(QKEY, rest);
+  }
+  addEventListener('online', flush);
+
+  // ย่อรูปก่อนส่ง (กว้างสุด 800px) เพื่อให้ส่งเร็วและไม่เกินขนาด
+  function shrink(file, max = 800) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = img.width * k; c.height = img.height * k;
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.7));
+      };
+      img.onerror = rej;
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  async function saveDtx(date, value, file) {
+    const photo = file ? await shrink(file) : '';
+    return call('saveDtx', { ...authed(), date, value, photo });
+  }
+
+  return { call, session, register, login, logout, me, leaderboard, saveLog, saveDtx, flush };
+})();

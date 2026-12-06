@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ADMIN – Diabetes Challenge</title>
+<style>
+:root{--bg:#fff7fb;--card:#fff;--tx:#2b2230;--mut:#7b6f82;--pk:#f45fa4;--bd:#f0d9e6}
+@media(prefers-color-scheme:dark){:root{--bg:#1d1720;--card:#2a2230;--tx:#f3eaf5;--mut:#a899b0;--bd:#43364b}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Noto Sans Thai",sans-serif;background:var(--bg);color:var(--tx);padding:14px;max-width:760px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:14px}
+h1{font-size:20px;margin:4px 0 12px}h2{font-size:16px;margin:0 0 10px}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select,button{width:100%;padding:11px;border-radius:10px;border:1px solid var(--bd);font:inherit;background:var(--bg);color:var(--tx)}
+button{background:var(--pk);color:#fff;border:0;font-weight:600;margin-top:12px;cursor:pointer}
+button.alt{background:transparent;color:var(--pk);border:1px solid var(--pk)}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.chk{display:flex;align-items:center;gap:8px;margin-top:10px}.chk input{width:auto}
+.msg{margin-top:10px;font-size:14px}.err{color:#d6336c}.ok{color:#2b9348}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:left;white-space:nowrap}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>🔐 ADMIN / เจ้าหน้าที่</h1>
+
+<div id="login" class="card">
+  <label>รหัสเจ้าหน้าที่</label>
+  <input id="code" type="password" autocomplete="current-password">
+  <button id="btnLogin">เข้าสู่ระบบ</button>
+  <div id="loginMsg" class="msg err"></div>
+</div>
+
+<div id="main" class="hide">
+  <div class="card">
+    <h2>🩺 บันทึกผลประเมิน HbA1c</h2>
+    <label>ผู้รับบริการ (ทุกคนที่ลงทะเบียน)</label>
+    <select id="user"></select>
+    <button class="alt" id="btnReload">🔄 โหลดรายชื่อใหม่</button>
+    <div class="row">
+      <div><label>วันที่ประเมิน</label><input id="date" type="date"></div>
+      <div><label>HbA1c ปัจจุบัน (%)</label><input id="hba1c" type="number" step="0.1" inputmode="decimal"></div>
+    </div>
+    <label>HbA1c ครั้งก่อน (%)</label>
+    <input id="prev" type="number" step="0.1" inputmode="decimal">
+    <div class="chk"><input id="attended" type="checkbox"><label style="margin:0">มาตามนัด (+50)</label></div>
+    <div class="chk"><input id="stopMed" type="checkbox"><label style="margin:0">แพทย์ยืนยันหยุดยา (+1,000)</label></div>
+    <button id="btnSave">บันทึกผลประเมิน</button>
+    <div id="saveMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>ประวัติการประเมิน</h2>
+    <div class="scroll"><table id="hist"></table></div>
+    <button class="alt" id="btnCsv">⬇️ ส่งออก CSV</button>
+  </div>
+
+  <div class="card">
+    <h2>รีเซ็ตรหัสผู้รับบริการ (กรณีลืมรหัส)</h2>
+    <label>รหัสใหม่ 6 หลัก (สำหรับผู้รับบริการที่เลือกด้านบน)</label>
+    <input id="newPin" inputmode="numeric" maxlength="6">
+    <button class="alt" id="btnPin">ตั้งรหัสใหม่</button>
+    <div id="pinMsg" class="msg"></div>
+  </div>
+</div>
+
+<script>
+const API_URL = 'PASTE_YOUR_EXEC_URL_HERE'; // ลิงก์ /exec เดียวกับแอป
+const $ = id => document.getElementById(id);
+let ADMIN = '', HIST = [];
+
+async function call(action, p = {}) {
+  const r = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action, adminCode: ADMIN, ...p })
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+const say = (id, t, ok) => { const e = $(id); e.textContent = t; e.className = 'msg ' + (ok ? 'ok' : 'err'); };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function loadUsers() {
+  const us = await call('adminUsers');
+  $('user').innerHTML = us.map(u =>
+    `<option value="${esc(u.id)}">${esc(u.id)} – ${esc(u.name)}${u.lastHba1c != null ? ' (ล่าสุด ' + u.lastHba1c + '%)' : ''}</option>`).join('');
+  if (!us.length) $('user').innerHTML = '<option value="">ยังไม่มีผู้ลงทะเบียน</option>';
+}
+async function loadHist() {
+  HIST = await call('adminHistory');
+  $('hist').innerHTML = '<tr><th>วันที่</th><th>ID</th><th>HbA1c</th><th>ก่อนหน้า</th><th>มานัด</th><th>หยุดยา</th><th>คะแนน</th></tr>' +
+    HIST.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.id)}</td><td>${esc(r.hba1c)}</td><td>${esc(r.prevHba1c)}</td><td>${esc(r.attended)}</td><td>${esc(r.stopMed)}</td><td>${esc(r.points)}</td></tr>`).join('');
+}
+
+$('btnLogin').onclick = async () => {
+  ADMIN = $('code').value;
+  try {
+    await loadUsers(); await loadHist();
+    $('login').classList.add('hide'); $('main').classList.remove('hide');
+    $('date').value = new Date().toISOString().slice(0, 10);
+  } catch (e) { say('loginMsg', e.message, false); }
+};
+$('btnReload').onclick = () => loadUsers().catch(e => say('saveMsg', e.message, false));
+$('btnSave').onclick = async () => {
+  try {
+    const r = await call('adminSave', {
+      id: $('user').value, date: $('date').value, hba1c: $('hba1c').value, prevHba1c: $('prev').value,
+      attended: $('attended').checked, stopMed: $('stopMed').checked
+    });
+    say('saveMsg', 'บันทึกแล้ว (+' + r.points + ' คะแนน)', true);
+    await loadUsers(); await loadHist();
+  } catch (e) { say('saveMsg', e.message, false); }
+};
+$('btnPin').onclick = async () => {
+  try { await call('adminResetPin', { id: $('user').value, newPin: $('newPin').value }); say('pinMsg', 'ตั้งรหัสใหม่แล้ว', true); $('newPin').value = ''; }
+  catch (e) { say('pinMsg', e.message, false); }
+};
+$('btnCsv').onclick = () => {
+  const h = ['date', 'id', 'hba1c', 'prevHba1c', 'attended', 'stopMed', 'points'];
+  const csv = '\ufeff' + [h.join(',')].concat(HIST.map(r => h.map(k => '"' + String(r[k] ?? '').replace(/"/g, '""') + '"').join(','))).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'assessments.csv'; a.click();
+};
+</script>
+</body>
+</html>
